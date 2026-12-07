@@ -2,6 +2,27 @@
 
 > **Implementation status update (2026-11-05, after the 0.2 release):** the reference kernel now implements all five v0.2 mechanisms at CAOP-STAGE-1, with three exceptions (pulse notification delivery, approval expiry and approver binding); see [README → Implementation status](README.md#implementation-status). The 0.2 entry below records the state at release.
 
+## Unreleased (MAOP draft.2 candidate)
+
+- **Work binding (§25.5):** the assignment-based MCP tool surface that multi-agent work actually uses. It has 4 coordination tools (`get_assignment`, `update_assignment`, `get_team_activity`, `task_card_action`) and 10 state tools, and it is now the recommended binding. It maps assignment stages, actions, roles, authority, resource scope, epistemic records, structured blockers, wakes and supervision onto MAOP. Its evidence and the reference implementation's deviations are in [`docs/maop-v1-work-binding.md`](docs/maop-v1-work-binding.md).
+- **Compact surface deprecated:** `caop_pulse`, `caop_stage_work`, `caop_dispatch_work` and `caop_settle_receipt` (§25.5.9; open question 1 partly resolved). They are kept for parity.
+- **Out of scope:** single-user personal goal surfaces.
+- Appendix B step 1 now names the binding's resume operation.
+- New open question §31 Q10, on Work binding gaps: leases, grant expiry, digest-bound reviews and receipts.
+- **Governance in the base class:** four new core sections:
+  - human gates (§5.4);
+  - decision tracking (§9.5);
+  - structured blockers (§11.3);
+  - supervision (§20.4): availability, delivery state, incidents with mandatory notification, bounded review loops and supervisor exclusivity.
+- **Conformance classes restructured (§26.3):**
+  - **MAOP-Coordinated** is the base multi-agent class. It requires the four sections above and no longer builds on MAOP-Core.
+  - **MAOP-Supervised** adds fenced leases, event-driven re-evaluation and recovery.
+  - The new **MAOP-Full** adds two-phase verification, approval steering, sub-agent isolation, compaction and lazy discovery.
+  - **MAOP-Core** stays only as a deprecated CAOP-compatibility class.
+  - The migration guide's conformance table and P1 trigger are updated to match.
+- New open question §31 Q11 (schema definitions for the new core objects). §31 Q10 is narrowed.
+- No schema or OpenAPI change.
+
 ## MAOP 1.0.0-draft.1 (2026-11-22, DRAFT)
 
 A draft of **MAOP: Multi-Agent Orchestration Protocol**, the proposed vendor-neutral, multi-agent successor to CAOP v0.2. CAOP v0.2 remains the current published version; its files, including `SPEC.md` below a short status banner, are unchanged.

@@ -95,11 +95,12 @@ The levels are cumulative. If [`docs/maop-v1.md`](maop-v1.md) names them differe
 
 | Level | Required operations | Required behaviour | Relation to CAOP |
 |---|---|---|---|
-| **MAOP-Core** | The 17 kept operations under `/maop/v1` | Every CAOP v0.2 guarantee (G-001–G-010 in the parity file); all CAOP v0.2 examples accepted | Equivalent to a CAOP v0.2 runtime at any CAOP-STAGE profile |
-| **MAOP-Coordinated** | Core + `agents.register`, `delegations.create`, `delegations.get`, `receipts.get` | Agent identity and roles; delegation with isolation policy, budget and narrow-only authority; durable receipts including `outcome_unknown` | Extends v0.2 sub-agent isolation (`parent_work_id`, `isolation_policy`) |
-| **MAOP-Supervised** | Coordinated + `leases.renew`, `supervision.evaluate` | Fenced leases; durable guards re-evaluated on events; the outer supervision lifecycle with its back-edges (Act→Decide, Act→Coordinate, Verify→Act, any→Recover, Recover→Decide) | Corresponds to CAOP L3 (event-driven, supervised) |
+| **MAOP-Coordinated** (base) | `agents.register`, `delegations.create`, `delegations.get`, `receipts.get`, or the Work binding (§25.5) | Agent identity and roles; delegation with narrow-only authority; authority grants and trust levels; human gates (§5.4); separation of duties; structured blockers (§11.3); decision tracking (§9.5); supervision (§20.4); receipts and causal evidence | New. It does not require CAOP v0.2 semantics |
+| **MAOP-Supervised** | Coordinated + `leases.renew`, `supervision.evaluate` | Fenced leases; durable guards re-evaluated on events; the outer supervision lifecycle with its back-edges (Act→Decide, Act→Coordinate, Verify→Act, any→Recover, Recover→Decide); recovery | Corresponds to CAOP L3 (event-driven, supervised) |
+| **MAOP-Full** | Supervised + verification, steering and the compact operations | Two-phase verification; approval steering; sub-agent isolation; compaction; lazy capability discovery | Covers every CAOP v0.2 mechanism in a multi-agent setting |
+| **MAOP-Core** (CAOP compatibility, deprecated) | The 17 kept operations under `/maop/v1` | Every CAOP v0.2 guarantee (G-001–G-010 in the parity file); all CAOP v0.2 examples accepted | Equivalent to a CAOP v0.2 runtime at any CAOP-STAGE profile; kept for migration only |
 
-A runtime claims one level and passes the checks for that level. A server that serves only `/v1` stays a CAOP v0.2 runtime, and it is not MAOP-conformant until it serves `/maop/v1`.
+The multi-agent classes are cumulative (Coordinated ⊂ Supervised ⊂ Full). MAOP-Core is a separate compatibility class, not a prerequisite. A runtime claims one level and passes the checks for that level. A server that serves only `/v1` stays a CAOP v0.2 runtime, and it is not MAOP-conformant until it serves `/maop/v1`.
 
 ## 5. Deprecation timeline (proposal for founder decision)
 
@@ -108,7 +109,7 @@ A runtime claims one level and passes the checks for that level. A server that s
 | Phase | Trigger (proposed) | CAOP v0.2 `/v1` | MAOP `/maop/v1` |
 |---|---|---|---|
 | P0 Draft | This PR merged | Current, fully supported | `1.0.0-draft.N`, may change additively |
-| P1 Release candidate | Founder accepts the draft, and one runtime passes MAOP-Core | Supported, documented as "superseded by MAOP v1" | `1.0.0-rc.N`, frozen except for fixes |
+| P1 Release candidate | Founder accepts the draft, and one runtime passes MAOP-Coordinated | Supported, documented as "superseded by MAOP v1" | `1.0.0-rc.N`, frozen except for fixes |
 | P2 MAOP v1.0.0 | RC with no open blocking issues for an agreed period (proposed: 30 days) | Deprecated: still served, with a `Deprecation` response header and a link to this guide | Stable |
 | P3 Sunset of `/v1` serving | Proposed: no earlier than 6 months after P2, and only after known clients have moved | Runtimes may stop serving `/v1`; the CAOP documents and contract files stay published, frozen | Stable |
 
