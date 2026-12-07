@@ -54,6 +54,7 @@ This document is a **DRAFT** (1.0.0-draft.1). It is published for review and is 
 
 - **Parity by construction.** MAOP keeps all 17 CAOP v0.2 operations, with the same operation ids and semantics, under the path prefix `/maop/v1`, and all 95 CAOP v0.2 schema definitions with the same names. Changes to kept definitions are additive refinements only. MAOP adds 6 operations (23 in total) and 15 definitions (110 in total).
 - **Hand-authored files.** The MAOP files in this repository (`docs/maop-v1*.md`, `schema/maop-v1.schema.json`, `openapi/maop-v1.openapi.*`, `examples/maop-v1/`, `tests/`) are hand-authored here for now. The CAOP files are generated: `tools/caop_repo_gen.py` in the website repository (r-foo) builds this repository from the website's spec generators, and `SPEC.md` comes from the rendered `/spec/` page. Integrating MAOP into that generator, and publishing MAOP at stable website URLs, are follow-ups tracked as **MAOP-W1**. Until then, the schema uses the relative `$id` `maop-v1.schema.json` and the OpenAPI document uses the placeholder server `https://maop.example.com`.
+- **Work binding.** Section 25.5 adds the Work binding, the assignment-based MCP tool surface that multi-agent work actually uses, and makes it the recommended binding. The compact `caop_*` tools are deprecated. Single-user personal goal surfaces are out of scope for MAOP.
 - **Contracts are authoritative for shape.** Where this document and the JSON Schema disagree on the shape of a field, the schema governs shape and this document governs behaviour. Report a disagreement as a defect.
 
 ---
@@ -863,10 +864,11 @@ A runtime MAY expose any of these surfaces over MCP. Each is conformant for the 
 | Surface | Tools | Operations |
 |---|---|---|
 | Lifecycle, ten tools (kept) | `observe`, `get_context`, `create_commitment`, `list_commitments`, `propose_plan`, `start_work`, `get_work_status`, `submit_result`, `review_goals`, `approve_action` | One endpoint each, as in CAOP |
-| Compact, four tools (kept) | `caop_pulse`, `caop_stage_work`, `caop_dispatch_work`, `caop_settle_receipt` | `compact.*`; each folds several stages |
+| Compact, four tools (kept, **deprecated**) | `caop_pulse`, `caop_stage_work`, `caop_dispatch_work`, `caop_settle_receipt` | `compact.*`; each folds several stages (25.5.9) |
 | Multi-agent | One tool per new operation, or folded into the compact surface | `agents.register`, `delegations.*`, `leases.renew`, `receipts.get`, `supervision.evaluate` |
+| **Work binding (recommended)** | 4 coordination tools and 10 state tools (25.5) | Assignments as child work, reviews, principal gates, epistemic records |
 
-The per-operation tool names are given in the OpenAPI document. The compact tool names are kept unchanged in this draft for parity (see section 31).
+The per-operation tool names are given in the OpenAPI document. The compact tool names are kept unchanged in this draft for parity but are deprecated in favour of the Work binding (see 25.5.9 and section 31).
 
 ### 25.3 Rules
 
@@ -881,6 +883,144 @@ The per-operation tool names are given in the OpenAPI document. The compact tool
 ### 25.4 Events over MCP
 
 Where the host supports MCP event subscriptions, a binding SHOULD offer the events of section 21 with the guarantees stated there.
+
+### 25.5 Work binding
+
+The **Work binding** is an MCP tool surface organised around **assignments**: units of child work that a principal authorizes, an implementer agent carries out, a different reviewer agent checks, and the principal accepts. It is the binding a host uses for day-to-day multi-agent work. The lifecycle and compact surfaces of 25.2 stay defined for parity, but the Work binding is the RECOMMENDED binding for new runtimes, and the compact surface is **deprecated** (see 25.5.9). A runtime that offers the Work binding MUST meet every requirement of this section for the tools it exposes.
+
+*Informative:* this binding is derived from the tool surface of the reference implementation. In production use, the coordination tools of 25.5.1 carried about four fifths of all tool calls and the state tools of 25.5.2 the rest. The compact `caop_*` tools were almost never called. The companion document [`maop-v1-work-binding.md`](maop-v1-work-binding.md) records that evidence and the reference implementation's known deviations.
+
+#### 25.5.1 Coordination tools
+
+| Tool | Kind | Modes or actions | MAOP operations and transitions |
+|---|---|---|---|
+| `get_assignment` | read | `NEXT` (what waits on the caller in role `implementer` or `reviewer`, with the first item's context), `CONTEXT` (one assignment's packet), `LIST` (every assignment) | `delegations.get`; `supervision.evaluate` without a transition (the returned "what you may do next" is a `next_action`) |
+| `update_assignment` | consequential | the actions of 25.5.4 | `delegations.create`, the child lifecycle (11.2), `executions.submit_result`, `reviews.evaluate`, `approvals.decide`, `records.commit` |
+| `get_team_activity` | read | every assignment, who acts next (principal, strategist, reviewer, implementer), each agent's last recorded step, a paged timeline | `supervision.evaluate` over all works, read-only; `receipts.get` over the timeline |
+| `task_card_action` | consequential | the principal's in-card `DONE` (acceptance) and `CANCEL` | `approvals.decide` / C10, at `T0_relayed` (25.5.6) |
+
+#### 25.5.2 State tools
+
+| Tool | Kind | MAOP mapping |
+|---|---|---|
+| `manage_project` | consequential | Goal create, rename, update, archive and reopen. Expected state version required on every change except create (section 22, Concurrency). |
+| `capture_source` | consequential | `observations.ingest` of an imported document, stored as untrusted data with a SHA-256 content hash. Returns the source id used as provenance. |
+| `record_epistemic` | consequential | Records a fact, assumption, proposal or decision (25.5.7). |
+| `correct_or_supersede` | consequential | Supersession with causal invalidation of dependents (9.3), or promotion of a proposal to a confirmed decision once the principal adopted it. |
+| `upsert_commitment` | consequential | `commitments.create` / update. Owner and due date MUST be omitted unless the principal stated them (section 14 rule 5). |
+| `save_artifact` | consequential | `CausalEvidence` of kind artifact, with `derived_from` links (9.4). |
+| `resume_project` | read | `compact.pulse` without writes: a bounded brief of frontier, diagnostics, decisions, ranked commitments and artifacts. Ambiguous goal references MUST return `DISAMBIGUATION_REQUIRED` with candidates rather than guess. |
+| `review_work` | read | `commitments.list` ranked by the principal's own priority, then a suggested priority, with blocker explanations. |
+| `search_workspace` | read | Full-text search over one goal or the workspace. |
+| `manage_data_control` | consequential | Export of a goal's or the workspace's full history. Deletion first returns a single-use confirmation token and purges only after the principal's explicit confirmation with that token. The token MUST NOT be shown to the model. |
+
+Reads MUST NOT write (25.3 rule 2). `resume_project` is the read-only resume of this binding. A runtime that needs a consequential resume (O1 ingestion) uses `capture_source` or `observations.ingest`.
+
+#### 25.5.3 Assignment stages
+
+An assignment is a child work (section 11) whose parent is the goal it belongs to. Its stage maps onto the child lifecycle and, for the release steps, onto the outer lifecycle:
+
+| Assignment stage | Child state (11.1) | Outer stage (10.1) | Terminal |
+|---|---|---|---|
+| `PROPOSED` | `delegated` (addressed to an agent) or `proposed` (open to any agent in the role) | `coordinate` | no |
+| `IN_PROGRESS` | `leased` / `executing` | `act` | no |
+| `PUBLISHED_FOR_REVIEW` | `submitted` / `verifying` | `verify` / `review` | no |
+| `CHANGES_REQUESTED` | `rejected`, followed by re-delegation to the same implementer (C9) | `act` (O23) | no |
+| `ACCEPTED` | `accepted` | `approve → record` (O11) | no |
+| `MERGED` | — | `record`, with the receipt of an external effect | no |
+| `DEPLOYED` | — | `record → closed` (or `verify` when phase 2 is configured) | yes |
+| `CANCELLED` | `cancelled` | — | yes |
+
+A reviewer's verdict is `CHANGES_REQUESTED` or `READY_FOR_ACCEPTANCE`. `READY_FOR_ACCEPTANCE` is a recommendation, never an acceptance: only the principal accepts.
+
+#### 25.5.4 Actions of `update_assignment`
+
+| Action | Who | Effect | MAOP |
+|---|---|---|---|
+| `CREATE` | strategist (`supervisor`/`planner`) | Creates the assignment with brief, acceptance criteria, constraints, resource scope (25.5.5) and the decisions it depends on. MUST carry the principal's own words granting the authorization. MAY address one implementer agent. | `delegations.create`; an `AuthorityGrant` at `T0_relayed` with `principal_statement` |
+| `START` | implementer | Claims the assignment and returns a cycle token that SUBMIT must present. | C2 (claim = lease) |
+| `PROGRESS` | implementer | A note, optionally with a structured blocker (25.5.8). | C3; `execution.blocked` |
+| `SUBMIT` | implementer | Publishes a new deliverable version: full content, and for code work the commit, change request and changed resources; the findings it addresses. | C4 `executions.submit_result` |
+| `REVIEW` | reviewer, never the implementer | A verdict on the exact current version, with findings (`BLOCKER`, `MAJOR`, `MINOR`, `NIT`). | C5–C7 `reviews.evaluate` |
+| `ACCEPT` | principal only | Accepts the current version, only if reviewed `READY_FOR_ACCEPTANCE`. | O11 / C6 `approvals.decide` |
+| `RECORD_MERGE`, `RECORD_DEPLOY` | principal, or the executor of a principal-instructed merge or deploy | Records the external effect with evidence: merge commit; deploy reference, source commit, time, verification and rollback reference. | `records.commit`; `Receipt` with `CausalEvidence` |
+| `CANCEL` | principal only | Withdraws the authorization. | C10 |
+| `LINK_DECISION` | not the implementer | Links a later confirmed decision of the principal to the assignment. Informative only: it never changes authorization, scope or stage. | causal evidence link |
+| `ACKNOWLEDGE_DECISION` | the implementer that started it | Records that the implementer read a linked decision. Delivery is not acknowledgment. | receipt |
+
+**Attested-surface actions.** Re-addressing an assignment to another agent, amending its authorization, releasing a principal's hold and allowing one more verdict on a reviewed version are principal-only. They MUST NOT be offered through any tool. They are available only on an attested surface at `T1_attested` (5.2, 25.3 rule 3).
+
+#### 25.5.5 Resource scope
+
+An assignment's scope names a repository, a branch, allowed paths and forbidden paths.
+
+1. **Matching.** A path is in scope when it equals an allowed path or lies beneath it as a literal prefix on path-segment boundaries, and is not equal to or beneath a forbidden path. Glob characters have no special meaning. A runtime MUST refuse at `CREATE`, with `INVALID_REQUEST`, any allowed or forbidden path containing `*`, `?` or `[`, so that an unsatisfiable scope is caught when the work is created rather than at submission.
+2. **Branch.** `SUBMIT` MUST name the assignment's branch. A runtime SHOULD refuse at `CREATE` a scope whose branch contradicts its own constraints.
+3. **Report-only work.** An assignment with no allowed paths is report-only: `SUBMIT` carries content only, changed resources MUST be empty, and the accepted version has nothing to merge or deploy.
+4. **Routing is not scope.** Resource scope limits what an agent may change. It MUST NOT decide whether an addressed agent is notified (25.5.8).
+
+#### 25.5.6 Roles and authority
+
+| Work binding role | MAOP role (4.2) |
+|---|---|
+| strategist | `supervisor`, `planner` |
+| implementer | `implementer` |
+| reviewer | `reviewer` |
+| principal (owner) | `approver`; the owner of the goal |
+
+1. **Authorization text.** The authorization a `CREATE` carries is an `AuthorityGrant` at `T0_relayed`. Its `principal_statement` is the principal's words verbatim. Its scope lists the standing permissions (read context, investigate, produce designs, modify files within scope, publish a draft change request, register evidence and request review, address feedback). The founder-only operations stay outside it: consequential decisions, scope expansion, final acceptance, merge to a protected branch and production deploy.
+2. **Principal gates.** `ACCEPT`, `RECORD_MERGE`, `RECORD_DEPLOY` and `CANCEL` require the principal's words (`T0_relayed`) or an attested action (`T1_attested`). An agent MUST NOT invent principal words.
+3. **Separation of duties.** The reviewer of a version MUST NOT be its implementer, and nobody who executed an amended assignment may review it (6.3). Where agents share one client credential, the runtime SHOULD key separation by client as well as agent (6.3 rule 5).
+4. **Addressing.** An assignment MAY be addressed to one implementer agent. Then only that agent may `START` it (C2). An unaddressed assignment is open to any agent registered in the role (4.3).
+
+#### 25.5.7 Epistemic records
+
+| Work binding kind | MAOP (9.1, 9.2) |
+|---|---|
+| `SOURCE_EXTRACT` | A fact with provenance pointing at captured sources. Without a valid source it MUST be stored as `ASSUMPTION`. |
+| `ASSUMPTION` | A claim without provenance. It MUST be excluded from default truth queries and MUST be shown as unsupported. |
+| `PROPOSAL` | `CANDIDATE_PROPOSAL` |
+| `CONFIRMED_DECISION` | `RATIFIED_COMMITMENT`. Requires a rationale and the principal's explicit adoption; without both it MUST be stored as a `PROPOSAL`. |
+| superseded record | Superseded fact. Dependents become `STALE_UPSTREAM_PREMISE` (9.3). |
+
+#### 25.5.8 Blockers, wakes and supervision
+
+1. **Structured blockers.** `PROGRESS` MAY carry a blocker with a `code`, a `waiting_on` and a `detail` of at most 500 characters:
+   - codes: `FOUNDER_DECISION_NEEDED`, `SCOPE_MISMATCH`, `CREDENTIALS_OR_AUTH`, `EXTERNAL_DEPENDENCY`, `ENVIRONMENT_OR_TOOL`, `TIMEOUT`, `AGENT_ERROR`, `TOOL_DENIED`, `NO_SUBMIT` and `CLEARED`;
+   - `waiting_on` values: `FOUNDER`, `REVIEWER`, `EXTERNAL`, `RUNTIME` and `NONE`.
+
+   A blocker recorded only in free text MUST NOT count as a declared blocker.
+2. **Wakes.** A runtime that wakes agents sends identifier-only events (21 rule 4):
+   - `ASSIGNMENT_CREATED`;
+   - `CHANGES_REQUESTED`;
+   - `RELEASED`;
+   - `STOP` (reason `CANCELLED`, `HELD` or `REASSIGNED`);
+   - `REVIEW_REQUESTED` (for an unclaimed, unreviewed current version);
+   - a decision-link wake.
+
+   Delivery is at least once and replayable after reconnection. A runtime MUST deliver an addressed assignment's wake to the addressed agent whatever the assignment's resource scope. If no delivery path exists for the addressee, it MUST say so in the assignment's next action.
+3. **Supervision.** A runtime SHOULD detect and report these conditions, each as an incident tied to the work:
+   - missed pickup;
+   - stalled execution;
+   - declared blocker;
+   - principal hold;
+   - stale authority;
+   - review not notified;
+   - review delayed;
+   - a principal decision waiting.
+
+   An incident is advisory until a notification or escalation reaches someone who can act (20.2).
+4. **Bounded review loops.** After the third consecutive `CHANGES_REQUESTED` on one assignment, the implementer MUST stop and the work MUST wait for the principal's decision instead of starting another round.
+
+#### 25.5.9 Deprecated: the compact surface
+
+The compact tools `caop_pulse`, `caop_stage_work`, `caop_dispatch_work` and `caop_settle_receipt` (25.2) are deprecated.
+
+1. A runtime that offers the Work binding SHOULD NOT advertise them to new hosts.
+2. A runtime MAY keep serving them for parity until a non-draft MAOP removes them.
+3. Their operations stay reachable through the operation ids of section 24.
+
+*Informative:* this resolves the tool-name part of open question 1 (section 31) in favour of the Work binding's names.
 
 ---
 
@@ -980,7 +1120,8 @@ One end-to-end scenario that exercises every stage, both back-edge families and 
 
 ## 31. Open questions
 
-1. **Wire names inherited from CAOP.** Should MAOP 1.0.0 add vendor-neutral aliases for `CAOP-STAGE-*`, the vault value of `AuthCustodian`, `KERNEL_PROXIED`, `KERNEL_ATTESTED`, the `CAOP_` error-code prefix and the `caop_*` compact tool names, and for how long should the originals be kept?
+1. **Wire names inherited from CAOP.** Should MAOP 1.0.0 add vendor-neutral aliases for `CAOP-STAGE-*`, the vault value of `AuthCustodian`, `KERNEL_PROXIED`, `KERNEL_ATTESTED` and the `CAOP_` error-code prefix, and for how long should the originals be kept? *(The `caop_*` compact tool names are resolved by 25.5.9: deprecated in favour of the Work binding.)*
+10. **Work binding gaps.** The Work binding (25.5) does not yet carry fenced leases (a claim has no expiry or fencing token), grant expiry, digest-bound reviews (it binds to a version number) or a `receipts.get` read (its timeline serves instead). Should 1.0.0 require them of the Work binding, or define a lighter conformance class for it?
 2. **Trust floors by default.** Which operations should default to a `T1_attested` floor (acceptance of high-impact work, release approval, outcome overrides, guard removal)?
 3. **Agent identity vs. principal.** Is `AgentIdentity` the right unit for separation of duties when one principal runs many agents, or does 1.0 need credential-level or instance-level identity?
 4. **Default expiry** for standing grants and approvals.
@@ -1036,9 +1177,10 @@ Any host that runs the model (Profiles P1 and P2), whatever its vendor or produc
 ```text
 You are a host runner connected to a MAOP v1 runtime. On every turn:
 
-1. PULSE FIRST: begin every session or scheduled task with caop_pulse. Settle any
-   unsettled leases first, then raise stale commitments and their ranked next actions,
-   then unassigned blockers.
+1. RESUME FIRST: begin every session or scheduled task with the binding's resume
+   operation (resume_project in the Work binding; caop_pulse on the deprecated compact
+   surface). Settle any unsettled leases first, then raise stale commitments and their
+   ranked next actions, then unassigned blockers.
 2. EVIDENCE, NOT GUESSES: never state unverified numbers as settled facts. Link decisions
    to upstream facts with depends_on_fact_ids. Give an owner only when the principal has
    stated it; otherwise omit it and ask. On CAOP_422_PRECOMMIT_HOOK_FAILED, ask the
