@@ -9,6 +9,18 @@
 - **Out of scope:** single-user personal goal surfaces.
 - Appendix B step 1 now names the binding's resume operation.
 - New open question §31 Q10, on Work binding gaps: leases, grant expiry, digest-bound reviews and receipts.
+- **Governance in the base class:** four new core sections:
+  - human gates (§5.4);
+  - decision tracking (§9.5);
+  - structured blockers (§11.3);
+  - supervision (§20.4): availability, delivery state, incidents with mandatory notification, bounded review loops and supervisor exclusivity.
+- **Conformance classes restructured (§26.3):**
+  - **MAOP-Coordinated** is the base multi-agent class. It requires the four sections above and no longer builds on MAOP-Core.
+  - **MAOP-Supervised** adds fenced leases, event-driven re-evaluation and recovery.
+  - The new **MAOP-Full** adds two-phase verification, approval steering, sub-agent isolation, compaction and lazy discovery.
+  - **MAOP-Core** stays only as a deprecated CAOP-compatibility class.
+  - The migration guide's conformance table and P1 trigger are updated to match.
+- New open question §31 Q11 (schema definitions for the new core objects). §31 Q10 is narrowed.
 - No schema or OpenAPI change.
 
 ## MAOP 1.0.0-draft.1 (2026-11-22, DRAFT)

@@ -39,4 +39,27 @@ These are known gaps between Creasura Work, as of r-foo `main` on 2026-12-07, an
 
 ## Conformance position
 
-Creasura Work implements the Work binding at trust level `T0_relayed` over MCP. Founder actions that need `T1_attested` (reassign, amend authorization, release a hold, allow one more verdict) are available only in its passkey-verified browser surface. Because of the lease and digest gaps above, it cannot yet claim MAOP-Coordinated; closing them, or defining a Work-binding conformance class (§31 Q10), is the path to a claim.
+Creasura Work implements the Work binding at trust level `T0_relayed` over MCP. Founder actions that need `T1_attested` (reassign, amend authorization, release a hold, allow one more verdict) are available only in its passkey-verified browser surface.
+
+**Target: MAOP-Coordinated** (the base class after the §26.3 restructure).
+
+What Creasura already meets for that class:
+- human gates;
+- separation of duties;
+- the child lifecycle;
+- structured blockers;
+- decision tracking;
+- causal invalidation;
+- events.
+
+**Gaps to close before a claim:**
+- **Supervision (§20.4):**
+  - notification of incidents (rule 4): it is at phase S1, detection only;
+  - delivery state that does not depend on the repository (rule 2);
+  - availability classes (rule 1).
+- **Grant expiry (§5.1):** depends on §31 Q10.
+- **Glob refusal at create (§25.5.5).**
+
+**Already partly ahead of the higher classes:**
+- **Leases:** its supervisor role uses fenced leases with monotonic epochs, which meets §20.4 rule 6 and points toward §7.
+- **Isolation:** it has data isolation per workspace (§22), but not sub-agent isolation (§17).

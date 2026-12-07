@@ -55,6 +55,13 @@ This document is a **DRAFT** (1.0.0-draft.1). It is published for review and is 
 - **Parity by construction.** MAOP keeps all 17 CAOP v0.2 operations, with the same operation ids and semantics, under the path prefix `/maop/v1`, and all 95 CAOP v0.2 schema definitions with the same names. Changes to kept definitions are additive refinements only. MAOP adds 6 operations (23 in total) and 15 definitions (110 in total).
 - **Hand-authored files.** The MAOP files in this repository (`docs/maop-v1*.md`, `schema/maop-v1.schema.json`, `openapi/maop-v1.openapi.*`, `examples/maop-v1/`, `tests/`) are hand-authored here for now. The CAOP files are generated: `tools/caop_repo_gen.py` in the website repository (r-foo) builds this repository from the website's spec generators, and `SPEC.md` comes from the rendered `/spec/` page. Integrating MAOP into that generator, and publishing MAOP at stable website URLs, are follow-ups tracked as **MAOP-W1**. Until then, the schema uses the relative `$id` `maop-v1.schema.json` and the OpenAPI document uses the placeholder server `https://maop.example.com`.
 - **Work binding.** Section 25.5 adds the Work binding, the assignment-based MCP tool surface that multi-agent work actually uses, and makes it the recommended binding. The compact `caop_*` tools are deprecated. Single-user personal goal surfaces are out of scope for MAOP.
+- **Base class carries governance.** The base multi-agent class, MAOP-Coordinated, requires four core sections:
+  - decision tracking (9.5);
+  - structured blockers (11.3);
+  - human gates (5.4);
+  - supervision (20.4).
+
+  Fenced leases, two-phase verification, approval steering and sub-agent isolation move to the higher classes MAOP-Supervised and MAOP-Full (26.3). MAOP-Core remains only as a deprecated CAOP-compatibility class.
 - **Contracts are authoritative for shape.** Where this document and the JSON Schema disagree on the shape of a field, the schema governs shape and this document governs behaviour. Report a disagreement as a defect.
 
 ---
@@ -234,6 +241,29 @@ Rules:
 | Delegation or delta would widen authority | Refused | `MAOP_403_AUTHORITY_WIDENING` | Same |
 | Grant revoked while a child holds a lease | The lease's next fenced write is refused; the child moves to `cancelled`; the outer work moves to `recover` if an external effect may be in flight | `MAOP_403_AUTHORITY_INVALID` | Revocation, lease end, receipt |
 
+### 5.4 Human gates
+
+A **human gate** is an operation that only the owner principal, or an approver principal the owner designated, may perform. An agent MAY relay the principal's decision at `T0_relayed` with the principal's words recorded verbatim. An agent MUST NOT perform a gated operation on its own authority, and MUST NOT invent or paraphrase the principal's words as a statement.
+
+1. **Default gates.** These operations are human-gated unless a `T1_attested` grant on the work removes the gate:
+   - accepting delivered work;
+   - recording a release effect (merging to a protected target, deploying to production);
+   - cancelling work;
+   - widening a scope or an authority;
+   - amending an authorization;
+   - re-addressing work to another agent;
+   - releasing a hold;
+   - overriding a recorded outcome (20.1 rule 6).
+2. **Attested-only gates.** These MUST require `T1_attested` and MUST NOT be offered through an agent binding (25.3 rule 3):
+   - widening;
+   - amending an authorization;
+   - re-addressing work;
+   - releasing a hold;
+   - overriding an outcome.
+3. **Recommendation is not acceptance.** A reviewer's favourable verdict is a recommendation. Only the gate holder accepts.
+4. **Recording.** Every gated operation's receipt MUST record the gate, the trust level relied on and, at `T0_relayed`, the verbatim statement.
+5. **Refusal.** A gated operation without the principal's statement or attestation MUST be refused with `MAOP_403_TRUST_FLOOR`, and `details` MUST say where the principal can act.
+
 ---
 
 ## 6. Durable guards
@@ -411,6 +441,24 @@ Rules:
 4. **Method.** Evidence from a check SHOULD record its method: `deterministic`, `model` or `human`. A verification verdict MUST identify which checks were performed and by which method.
 5. **No claims as evidence.** An agent's statement that work is complete MUST NOT by itself satisfy an `evidence` guard.
 
+### 9.5 Decision tracking
+
+A runtime MUST keep a durable record of what is known, assumed, proposed and decided for each goal, separate from conversational memory.
+
+| Record kind | Epistemic status (9.1) | Requirement |
+|---|---|---|
+| **Sourced fact** | `VERIFIED_FACT` once verified, otherwise `CANDIDATE_PROPOSAL` | MUST cite at least one captured source, stored as untrusted data with a content digest. A fact without a valid source MUST be stored as an assumption. |
+| **Assumption** | `CANDIDATE_PROPOSAL`, flagged `unsupported` | A claim without provenance. Default truth queries MUST exclude it and any view MUST show it as unsupported. An assumption that blocks active work SHOULD be reported as a diagnostic. |
+| **Proposal** | `CANDIDATE_PROPOSAL` | An idea or option. A proposal open beyond a declared age SHOULD be reported as a diagnostic. |
+| **Confirmed decision** | `RATIFIED_COMMITMENT` | MUST carry a rationale and the principal's explicit adoption (5.4). An agent MUST NOT confirm a decision on its own authority. A submission that lacks either MUST be stored as a proposal. |
+| **Commitment** | `RATIFIED_COMMITMENT` | Owner and due date MUST be omitted unless the principal stated them (14 rule 5). An open commitment without them SHOULD be reported as a diagnostic. |
+
+Rules:
+
+1. **Supersession, not overwrite.** A corrected or reversed record supersedes the old one. History MUST be kept, and dependents MUST be invalidated as in 9.3.
+2. **Linking decisions to work.** A confirmed decision made after work began MAY be linked to that work. A link is informative: it MUST NOT change the work's authority, scope or stage. The runtime SHOULD record when the implementer acknowledges a linked decision. Delivery is not acknowledgement.
+3. **History reads.** A runtime SHOULD answer decision and fact queries as of a past transaction time (9.2), so a principal can ask what was believed at a given time.
+
 ---
 
 ## 10. Outer supervision lifecycle
@@ -522,6 +570,23 @@ Rules:
 3. An `expired` child whose effect may have happened MUST put the outer work into `recover` (O26) before C9 is allowed.
 4. Every child transition MUST trigger evaluation of the parent's guards (section 12).
 5. The outer work can be in `act` only while at least one child is non-terminal or the runtime itself is executing; when every child is terminal, `supervision.evaluate` MUST select O14, O15 or O16.
+
+### 11.3 Structured blockers
+
+A delegate that cannot proceed MUST declare a structured blocker on its child work. A blocker written only in free text MUST NOT count as declared.
+
+| Field | Requirement | Values |
+|---|---|---|
+| `code` | MUST | `PRINCIPAL_DECISION_NEEDED`, `SCOPE_MISMATCH`, `CREDENTIALS_OR_AUTH`, `EXTERNAL_DEPENDENCY`, `ENVIRONMENT_OR_TOOL`, `TIMEOUT`, `AGENT_ERROR`, `TOOL_DENIED`, `NO_SUBMIT`, `CLEARED` |
+| `waiting_on` | MUST (a runtime MAY default it from `code`) | `PRINCIPAL`, `REVIEWER`, `EXTERNAL`, `RUNTIME`, `NONE` (only with `CLEARED`) |
+| `detail` | MAY | Free text of at most 500 characters, treated as untrusted data |
+
+Rules:
+
+1. A declared blocker MUST be visible in the work's `next_action` (12.1) with the party it waits on, and MUST emit `execution.blocked`.
+2. `CLEARED` withdraws the current blocker. A new blocker replaces the previous one.
+3. A blocker waiting on `PRINCIPAL` MUST reach the principal through supervision (20.4).
+4. A runtime that drives agents itself MUST record the agent's failure modes (timeout, agent error, denied tool, ended without submitting) as blockers with the matching codes.
 
 ---
 
@@ -718,6 +783,28 @@ Goals driven by a polling client (`loop_driver: CLIENT_POLLED`) declare `expecte
 | Fencing violation detected (two holders acted) | O26 | Both effects reconciled → O27 |
 | Restart with work in `act` or `record` | O26 if any effect may be in flight; otherwise evaluation resumes the stage | As above |
 | Grant revoked mid-flight | O26 | O27 or O28 |
+
+### 20.4 Supervision
+
+Supervision watches multi-agent work for stalls and makes sure a stalled work reaches someone who can act. It is required for every multi-agent work, whatever the conformance class. Re-evaluation that applies transitions (section 12) belongs to MAOP-Supervised.
+
+1. **Availability.** An agent registration SHOULD declare when the agent can act:
+   - `always_on`;
+   - `event_woken` (a delivery path wakes it);
+   - `principal_summoned` (it acts only while its principal is present, as in a chat session).
+2. **Delivery state.** For every delegation, the runtime MUST track whether the delegate was notified: `notified`, `pending` or `no_path`. It MUST NOT filter a delegate's notification by any attribute other than authority and access (21 rule 5). With `no_path`, or a `principal_summoned` delegate, `next_action` MUST say that the principal must summon the agent.
+3. **Incidents.** A runtime MUST detect at least these conditions and record each as an incident on the work:
+   - missed pickup (work not started within a declared window after delivery);
+   - stalled execution;
+   - declared blocker;
+   - principal hold;
+   - stale authority;
+   - review not notified;
+   - review delayed;
+   - principal decision waiting.
+4. **Notification.** An incident that remains open beyond its declared window MUST produce an out-of-band notification to the principal, or to an agent able to act on it. Detection without notification does not meet this section.
+5. **Bounded review loops.** After a declared number of consecutive change requests on one delegation (default 3), the work MUST stop and wait for the principal's decision instead of starting another round. The principal MAY allow further rounds (5.4).
+6. **Supervisor exclusivity.** Where several agents can supervise, at most one holds the supervisor role on a scope at a time. A runtime SHOULD make that exclusive with a monotonic epoch, and refuse a supervisor write that carries a stale epoch.
 
 ---
 
@@ -969,11 +1056,13 @@ An assignment's scope names a repository, a branch, allowed paths and forbidden 
 | principal (owner) | `approver`; the owner of the goal |
 
 1. **Authorization text.** The authorization a `CREATE` carries is an `AuthorityGrant` at `T0_relayed`. Its `principal_statement` is the principal's words verbatim. Its scope lists the standing permissions (read context, investigate, produce designs, modify files within scope, publish a draft change request, register evidence and request review, address feedback). The founder-only operations stay outside it: consequential decisions, scope expansion, final acceptance, merge to a protected branch and production deploy.
-2. **Principal gates.** `ACCEPT`, `RECORD_MERGE`, `RECORD_DEPLOY` and `CANCEL` require the principal's words (`T0_relayed`) or an attested action (`T1_attested`). An agent MUST NOT invent principal words.
+2. **Principal gates.** These are the human gates of 5.4. `ACCEPT`, `RECORD_MERGE`, `RECORD_DEPLOY` and `CANCEL` require the principal's words (`T0_relayed`) or an attested action (`T1_attested`). An agent MUST NOT invent principal words.
 3. **Separation of duties.** The reviewer of a version MUST NOT be its implementer, and nobody who executed an amended assignment may review it (6.3). Where agents share one client credential, the runtime SHOULD key separation by client as well as agent (6.3 rule 5).
 4. **Addressing.** An assignment MAY be addressed to one implementer agent. Then only that agent may `START` it (C2). An unaddressed assignment is open to any agent registered in the role (4.3).
 
 #### 25.5.7 Epistemic records
+
+The binding's record kinds implement decision tracking (9.5).
 
 | Work binding kind | MAOP (9.1, 9.2) |
 |---|---|
@@ -985,11 +1074,11 @@ An assignment's scope names a repository, a branch, allowed paths and forbidden 
 
 #### 25.5.8 Blockers, wakes and supervision
 
-1. **Structured blockers.** `PROGRESS` MAY carry a blocker with a `code`, a `waiting_on` and a `detail` of at most 500 characters:
+1. **Structured blockers** (11.3). `PROGRESS` MAY carry a blocker with a `code`, a `waiting_on` and a `detail` of at most 500 characters:
    - codes: `FOUNDER_DECISION_NEEDED`, `SCOPE_MISMATCH`, `CREDENTIALS_OR_AUTH`, `EXTERNAL_DEPENDENCY`, `ENVIRONMENT_OR_TOOL`, `TIMEOUT`, `AGENT_ERROR`, `TOOL_DENIED`, `NO_SUBMIT` and `CLEARED`;
    - `waiting_on` values: `FOUNDER`, `REVIEWER`, `EXTERNAL`, `RUNTIME` and `NONE`.
 
-   A blocker recorded only in free text MUST NOT count as a declared blocker.
+   A blocker recorded only in free text MUST NOT count as a declared blocker. The binding's `FOUNDER_DECISION_NEEDED` and `FOUNDER` are 11.3's `PRINCIPAL_DECISION_NEEDED` and `PRINCIPAL`.
 2. **Wakes.** A runtime that wakes agents sends identifier-only events (21 rule 4):
    - `ASSIGNMENT_CREATED`;
    - `CHANGES_REQUESTED`;
@@ -999,7 +1088,7 @@ An assignment's scope names a repository, a branch, allowed paths and forbidden 
    - a decision-link wake.
 
    Delivery is at least once and replayable after reconnection. A runtime MUST deliver an addressed assignment's wake to the addressed agent whatever the assignment's resource scope. If no delivery path exists for the addressee, it MUST say so in the assignment's next action.
-3. **Supervision.** A runtime SHOULD detect and report these conditions, each as an incident tied to the work:
+3. **Supervision** (20.4). A runtime MUST detect and report these conditions, each as an incident tied to the work:
    - missed pickup;
    - stalled execution;
    - declared blocker;
@@ -1009,7 +1098,7 @@ An assignment's scope names a repository, a branch, allowed paths and forbidden 
    - review delayed;
    - a principal decision waiting.
 
-   An incident is advisory until a notification or escalation reaches someone who can act (20.2).
+   An open incident MUST be notified as 20.4 rule 4 requires. Detection alone does not meet this rule.
 4. **Bounded review loops.** After the third consecutive `CHANGES_REQUESTED` on one assignment, the implementer MUST stop and the work MUST wait for the principal's decision instead of starting another round.
 
 #### 25.5.9 Deprecated: the compact surface
@@ -1048,13 +1137,16 @@ The profile ids and the `AuthCustodian` values are legacy wire values, kept verb
 
 ### 26.3 Conformance classes
 
-| Class | Operations | Requirements |
-|---|---|---|
-| **MAOP-Core** | The 17 kept operations under `/maop/v1` | CAOP v0.2 semantics and every requirement of Appendix A (sections 9, 13–16, 18, 19, 21–23). Equivalent to a CAOP v0.2 runtime at any profile. |
-| **MAOP-Coordinated** | Core plus `agents.register`, `delegations.create`, `delegations.get`, `receipts.get` | Agent identity and roles, delegation with isolation policy, budget and narrow-only authority, authority grants with trust levels, separation of duties, durable receipts including `outcome_unknown`, causal evidence (sections 4, 5, 8, 9.4, 17). |
-| **MAOP-Supervised** | Coordinated plus `leases.renew`, `supervision.evaluate` | Fenced leases, durable guards re-evaluated on events, the outer supervision lifecycle with its back-edges (Act → Decide, Act → Coordinate, Verify → Act, any → Recover, Recover → Decide), the nested child lifecycle, and recovery (sections 6, 7, 10–12, 20). Corresponds to L3 when evaluation runs on every trigger by itself (section 12.2). |
+The multi-agent classes are cumulative: **Coordinated ⊂ Supervised ⊂ Full**. MAOP-Coordinated is the base class for multi-agent work. It holds the four pillars of governed coordination: decision tracking, structured blockers, human gates and supervision. Execution-runtime mechanisms (fenced leases, two-phase verification, approval steering, sub-agent isolation) belong to the higher classes.
 
-A conformance claim MUST name the class, the level and the profile, for example "MAOP-Coordinated, L2, P1". These are the class names used in [`docs/maop-v1-migration.md`](maop-v1-migration.md). Passing JSON Schema validation is not proof of runtime conformance: the runtime checks of sections 5–9 and 15–17 are behavioural. [`tests/`](../tests/README.md) holds the repository's contract checks.
+| Class | Operations or binding | Requirements |
+|---|---|---|
+| **MAOP-Coordinated** (base) | `agents.register`, `delegations.create`, `delegations.get`, `receipts.get` plus the goal and commitment operations it uses; or the Work binding (25.5) | Agent identity and roles (4.1–4.2); delegation with narrow-only authority (4.3; budgets and isolation policy MAY be omitted); authority grants with trust levels (5.1–5.3); **human gates (5.4)**; separation of duties (6.3); the child lifecycle (11.1–11.2); **structured blockers (11.3)**; receipts (8; `outcome_unknown` only where external effects are recorded); epistemic status, causal invalidation and causal evidence (9.1, 9.3, 9.4); **decision tracking (9.5)**; **supervision (20.4)**; events with at-least-once delivery (21); cross-cutting contracts (22). |
+| **MAOP-Supervised** | Coordinated plus `leases.renew`, `supervision.evaluate` | **Fenced leases** (7); durable guards re-evaluated on events (6, 12); the outer supervision lifecycle with its back-edges (Act → Decide, Act → Coordinate, Verify → Act, any → Recover, Recover → Decide) (10); recovery with `outcome_unknown` reconciliation (20.1–20.3). Corresponds to L3 when evaluation runs on every trigger by itself (12.2). |
+| **MAOP-Full** | Supervised plus `verifications.evaluate`, `approvals.decide` with steering, and the compact operations | **Two-phase verification** (15); **approval steering** (16); **sub-agent isolation** (17); compaction (18); lazy capability discovery (19); policy pre-commit hooks (14); bitemporal as-of reads (9.2); the execution state machine (13). |
+| **MAOP-Core** (CAOP compatibility, deprecated) | The 17 kept operations under `/maop/v1` | CAOP v0.2 semantics and every requirement of Appendix A. Equivalent to a CAOP v0.2 runtime at any profile. It is kept only so that CAOP v0.2 runtimes can migrate. It is not a prerequisite for the multi-agent classes. |
+
+A conformance claim MUST name the class, the level and the profile, for example "MAOP-Coordinated, L2, P1". The migration view is in [`docs/maop-v1-migration.md`](maop-v1-migration.md). Passing JSON Schema validation is not proof of runtime conformance: the runtime checks of sections 5–9, 11.3, 15–17 and 20.4 are behavioural. [`tests/`](../tests/README.md) holds the repository's contract checks.
 
 ---
 
@@ -1121,7 +1213,11 @@ One end-to-end scenario that exercises every stage, both back-edge families and 
 ## 31. Open questions
 
 1. **Wire names inherited from CAOP.** Should MAOP 1.0.0 add vendor-neutral aliases for `CAOP-STAGE-*`, the vault value of `AuthCustodian`, `KERNEL_PROXIED`, `KERNEL_ATTESTED` and the `CAOP_` error-code prefix, and for how long should the originals be kept? *(The `caop_*` compact tool names are resolved by 25.5.9: deprecated in favour of the Work binding.)*
-10. **Work binding gaps.** The Work binding (25.5) does not yet carry fenced leases (a claim has no expiry or fencing token), grant expiry, digest-bound reviews (it binds to a version number) or a `receipts.get` read (its timeline serves instead). Should 1.0.0 require them of the Work binding, or define a lighter conformance class for it?
+10. **Work binding at MAOP-Coordinated.** The class restructure (26.3) puts fenced leases at MAOP-Supervised, so a Work-binding claim without expiry or fencing token is conformant at the base class. Still open for 1.0.0:
+    - whether grant expiry (5.1) stays a MUST at the base class;
+    - whether a review bound to a version number may stand in for digest binding (9.4);
+    - whether an assignment timeline may stand in for `receipts.get`.
+11. **Schema for the new core objects.** Structured blockers (11.3), decision-record kinds (9.5), delivery state and availability (20.4) are specified in text only. Adding them as schema definitions changes the 110-definition contract checked by `tests/validate.py`, so it needs a contract update.
 2. **Trust floors by default.** Which operations should default to a `T1_attested` floor (acceptance of high-impact work, release approval, outcome overrides, guard removal)?
 3. **Agent identity vs. principal.** Is `AgentIdentity` the right unit for separation of duties when one principal runs many agents, or does 1.0 need credential-level or instance-level identity?
 4. **Default expiry** for standing grants and approvals.
